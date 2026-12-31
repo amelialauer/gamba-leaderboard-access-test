@@ -1,0 +1,40 @@
+name: Test Gamba browser access
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  access-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install --ignore-scripts playwright@1.57.0
+      - run: npx playwright install --with-deps chromium
+      - name: Read public leaderboard
+        run: |
+          node --input-type=module <<'NODE'
+          import { chromium } from 'playwright';
+          const browser = await chromium.launch();
+          try {
+            const page = await browser.newPage();
+            const result = page.waitForResponse(async response => {
+              if (!response.ok() || !response.headers()['content-type']?.includes('application/json')) return false;
+              try { return Number((await response.json())?.data?.getRaceById?.id) === 32275; }
+              catch { return false; }
+            }, { timeout: 45000 });
+            result.catch(() => {});
+            await page.goto('https://gamba.com/promotions/exclusive-leaderboards/32275', { waitUntil: 'domcontentloaded', timeout: 45000 });
+            try {
+              const { data } = await (await result).json();
+              if (!Array.isArray(data.getRaceById.competitors)) throw new Error('Missing standings');
+              console.log('SUCCESS: Public standings loaded. Players:', data.getRaceById.competitors.length);
+            } catch {
+              console.error('FAILED: Standings unavailable. Page title:', await page.title());
+              process.exitCode = 1;
+            }
+          } finally { await browser.close(); }
+          NODE
